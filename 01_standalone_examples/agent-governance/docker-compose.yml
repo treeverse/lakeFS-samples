@@ -1,0 +1,103 @@
+name: lakefs-agent-governance
+services:
+  jupyter-notebook:
+    build: ./jupyter
+    ports:
+      - 8896:8888 # Jupyter
+    environment:
+      - NOTEBOOK_ARGS=--log-level='WARN' --NotebookApp.token='' --NotebookApp.password='' --notebook-dir=/home/jovyan/notebooks
+      # Optional: with an Anthropic API key, Claude plans and runs the agent's task.
+      # Without it, the notebook runs the same task with a scripted (deterministic) agent.
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-opus-5-5}
+    volumes:
+      - $PWD:/home/jovyan/notebooks
+
+  lakefs:
+    image: treeverse/lakefs-enterprise:latest
+    pull_policy: always
+    ports:
+      - "8086:8000"
+    depends_on:
+      minio-setup:
+        condition: service_completed_successfully
+    environment:
+      # ---- lakeFS Enterprise license ----------------------------------------
+      - LAKEFS_LICENSE_PATH=/etc/lakefs/license.token
+      - LAKEFS_INSTALLATION_FIXED_ID=${LAKEFS_INSTALLATION_ID:?set LAKEFS_INSTALLATION_ID in .env - the installation id from your license}
+
+      # ---- Audit log ---------------------------------------------------------
+      # Every API call (allowed or denied) is recorded in an Iceberg table that
+      # lakeFS manages in the "lakefssystem" repository. The notebook reads it
+      # through the lakeFS Iceberg REST catalog. The audit log needs an object
+      # store (it does not work with the "local" blockstore), so this sample uses MinIO.
+      - LAKEFS_AUDIT_LOG_ENABLED=true
+      - LAKEFS_AUDIT_LOG_STORAGE_NAMESPACE=s3://example/audit-logs
+      # Flush often so the demo can show the log right after the agent runs.
+      # The default (1m) is fine for real installations.
+      - LAKEFS_AUDIT_LOG_FLUSH_INTERVAL=5s
+
+      # ---- RBAC --------------------------------------------------------------
+      - LAKEFS_AUTH_UI_CONFIG_RBAC=internal
+
+      # ---- Everything below is standard lakeFS sample configuration ----------
+      - LAKEFS_DATABASE_TYPE=local
+      - LAKEFS_BLOCKSTORE_TYPE=s3
+      - LAKEFS_BLOCKSTORE_S3_FORCE_PATH_STYLE=true
+      - LAKEFS_BLOCKSTORE_S3_DISCOVER_BUCKET_REGION=false
+      - LAKEFS_BLOCKSTORE_S3_ENDPOINT=http://minio:9000
+      - LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID=minioadmin
+      - LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY=minioadmin
+      - LAKEFS_AUTH_ENCRYPT_SECRET_KEY=some random secret string
+      - LAKEFS_LOGGING_LEVEL=INFO
+      - LAKEFS_STATS_ENABLED=${LAKEFS_STATS_ENABLED:-1}
+      - LAKECTL_CREDENTIALS_ACCESS_KEY_ID=AKIAIOSFOLKFSSAMPLES
+      - LAKECTL_CREDENTIALS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+      - LAKECTL_SERVER_ENDPOINT_URL=http://localhost:8000
+    volumes:
+      # Read-only, and from wherever you keep it - never inside this repository.
+      - ${LAKEFS_LICENSE_FILE:?set LAKEFS_LICENSE_FILE in .env - absolute path to your lakeFS Enterprise license, kept outside this repository}:/etc/lakefs/license.token:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        lakefs setup --user-name platform-admin --access-key-id "$$LAKECTL_CREDENTIALS_ACCESS_KEY_ID" --secret-access-key "$$LAKECTL_CREDENTIALS_SECRET_ACCESS_KEY" || true
+        lakefs run &
+        wait-for -t 60 lakefs:8000
+        echo ""
+        echo "------------------------------------------------"
+        echo ""
+        echo "  lakeFS Web UI : http://127.0.0.1:8086/      >(.＿.)<"
+        echo "                                                (  )_ "
+        echo "  Jupyter       : http://127.0.0.1:8896/"
+        echo ""
+        echo "  MinIO console : http://127.0.0.1:9006/  (minioadmin / minioadmin)"
+        echo ""
+        echo "                  Access Key ID    : AKIAIOSFOLKFSSAMPLES"
+        echo "                  Secret Access Key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        echo ""
+        echo "-------- Let's go and have axolotl fun! --------"
+        echo ""
+        wait
+
+  minio:
+    # minio/minio:latest is no longer published on Docker Hub - keep a pinned release.
+    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    ports:
+      - "9006:9001"
+    entrypoint: ["minio", "server", "/data", "--console-address", ":9001"]
+
+  minio-setup:
+    image: minio/mc:RELEASE.2024-11-21T17-21-54Z
+    environment:
+      - MC_HOST_lakefs=http://minioadmin:minioadmin@minio:9000
+    depends_on:
+      - minio
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        until mc ready lakefs >/dev/null 2>&1; do sleep 1; done
+        mc mb --ignore-existing lakefs/example
+
+networks:
+  default:
+    name: lakefs-agent-governance
