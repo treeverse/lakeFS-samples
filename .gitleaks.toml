@@ -1,0 +1,11 @@
+# Repo-level gitleaks config, extended by the org-wide check (treeverse/gitleaks-public).
+[extend]
+useDefault = true
+
+# AKIAIOSFOLKFSSAMPLES is the public demo access key that the samples in this repo use
+# for their local lakeFS (see the README). It is not a real AWS credential, but it has
+# the shape of one, so allow exactly this value.
+[[allowlists]]
+description = "lakeFS samples public demo access key"
+targetRules = ["aws-access-token"]
+regexes = ['''^AKIAIOSFOLKFSSAMPLES$''']
