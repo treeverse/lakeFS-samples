@@ -37,12 +37,14 @@ services:
       - LAKEFS_BLOCKSTORE_TYPE=s3
       - LAKEFS_BLOCKSTORE_S3_FORCE_PATH_STYLE=true
       - LAKEFS_BLOCKSTORE_S3_ENDPOINT=http://minio:9000
+      - LAKEFS_BLOCKSTORE_S3_REGION=us-east-1
       - LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID=minioadmin
       - LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY=minioadmin
       - LAKEFS_BLOCKSTORE_S3_DISCOVER_BUCKET_REGION=false
-      # Iceberg S3 credentials vending is configured per store (on "minio" below):
-      # lakeFS assumes a role via MinIO's STS endpoint and hands clients
-      # table-scoped, temporary credentials. The role ARN is a placeholder (MinIO
+      # Iceberg S3 credentials vending: lakeFS assumes a role via MinIO's STS
+      # endpoint and hands clients table-scoped, temporary credentials. The
+      # Metadata Search query engine (lakefs-iqs) also reads the metadata tables
+      # with credentials vended this way. The role ARN is a placeholder (MinIO
       # authenticates as the configured user and applies the inline session
       # policy); sts_endpoint points the STS client at MinIO instead of the public
       # AWS STS endpoint.
@@ -62,12 +64,15 @@ services:
       - LAKEFS_INSTALLATION_FIXED_ID=$LAKEFS_INSTALLATION_ID
       # Prefix under which dataset backing repositories are created; required by the dataset create path.
       - LAKEFS_DATASETS_STORAGE_NAMESPACE_PREFIX=s3://example/datasets
-      # The Iceberg query endpoint, backed by the iqs pod. Results are
-      # written beneath results_location and handed back as a presigned URL.
+      # Metadata Search query engine (the Metadata Search tab in the Web UI and
+      # the /mds/query API), backed by the lakefs-iqs service. Results are written
+      # under <results_location>/_lakefs/mds_query/results/, which minio-setup
+      # expires after one day. Keep results_location outside every repository's
+      # storage namespace. The token must match IQS_TOKEN on lakefs-iqs.
       - LAKEFS_ICEBERG_QUERY_ENABLED=true
       - LAKEFS_ICEBERG_QUERY_ENDPOINT=http://lakefs-iqs:8080
-      - LAKEFS_ICEBERG_QUERY_TOKEN=e2e-shared-token
-      - LAKEFS_ICEBERG_QUERY_RESULTS_LOCATION=s3://iqs/iqs-results
+      - LAKEFS_ICEBERG_QUERY_TOKEN=lakefs-samples-iqs-token
+      - LAKEFS_ICEBERG_QUERY_RESULTS_LOCATION=s3://iqs/lakefs-mds-results
       - AWS_REGION=us-east-1
     volumes:
       - $PWD:/tmp/lakefs
@@ -121,19 +126,27 @@ services:
       LAKECTL_CREDENTIALS_ACCESS_KEY_ID: AKIAIOSFOLKFSSAMPLES
       LAKECTL_CREDENTIALS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
     entrypoint: ["/bin/sh", "-c"]
-    command: >
-      "echo 'starting LakeFS initialization';
-      lakectl repo create lakefs://multimodal-data-local-repo s3://example/multimodal-data-local-repo --default-branch main || echo 'repo creation failed or already exists';
-      echo 'LakeFS repository initialization completed';"
+    command:
+      - |
+        echo 'starting LakeFS initialization'
+        lakectl repo create lakefs://multimodal-data-local-repo s3://example/multimodal-data-local-repo --default-branch main || echo 'repo creation failed or already exists'
+        # Turn Metadata Search on for main and the experiment branches. MDS picks
+        # this up within one sync period. You can change it later in the Web UI
+        # (repository Settings, then Metadata Search).
+        lakectl metadata-search-config set lakefs://multimodal-data-local-repo --enabled --branch main --branch 'LOCAL-experiment-*' || echo 'could not turn on metadata search'
+        echo 'LakeFS repository initialization completed'
 
+  # Metadata Search sync: keeps an object_metadata Iceberg table per synced branch
+  # in <repo>-metadata, written through the lakeFS Iceberg catalog.
   lakefs-mds:
     image: treeverse/lakefs-enterprise:latest
+    pull_policy: always
     ports:
-      - "8004:8000"
+      - "8004:8080" # MDS health (/_health) and metrics (/metrics)
     depends_on:
       lakefs-init:
         condition: service_completed_successfully
-    command: ["mds", "run", "-c", "/app/config.yaml"]
+    command: ["mds", "run", "--config", "/app/config.yaml"]
     volumes:
       - $PWD/mds-config.yaml:/app/config.yaml
       - $PWD:/tmp/lakefs
@@ -145,12 +158,17 @@ services:
       LAKEFS_BLOCKSTORE_S3_CREDENTIALS_ACCESS_KEY_ID: minioadmin
       LAKEFS_BLOCKSTORE_S3_CREDENTIALS_SECRET_ACCESS_KEY: minioadmin
       LAKEFS_BLOCKSTORE_S3_DISCOVER_BUCKET_REGION: "false"
+      LAKEFS_BLOCKSTORE_S3_STS_ENDPOINT: http://minio:9000
+      LAKEFS_BLOCKSTORE_S3_CREDENTIALS_VENDING_ROLE_ARN: arn:aws:iam::000000000000:role/lakefs-iceberg-minio-vending
+      # Must match the lakeFS server: MDS signs its login token for
+      # mds-service-user with this key.
       LAKEFS_AUTH_ENCRYPT_SECRET_KEY: some random secret string
       LAKEFS_DATABASE_TYPE: postgres
       LAKEFS_DATABASE_POSTGRES_CONNECTION_STRING: postgres://lakefs:lakefs@postgres/postgres?sslmode=disable
       LAKEFS_LICENSE_PATH: /tmp/lakefs/$LAKEFS_LICENSE_FILE_NAME
       LAKEFS_INSTALLATION_FIXED_ID: $LAKEFS_INSTALLATION_ID
-      # MinIO S3 configuration for Iceberg catalog
+      # Fallback S3 settings for the Iceberg table writer (it uses credentials
+      # vended by the lakeFS Iceberg catalog when available)
       AWS_S3_ENDPOINT: http://minio:9000
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: minioadmin
@@ -158,10 +176,11 @@ services:
     restart: unless-stopped  # Restart if it crashes, but not if manually stopped
     stop_grace_period: 30s   # Wait 30 seconds for graceful shutdown before SIGKILL
 
-  # The service under test. Built from the repo's iqs image target:
-  #   make build-docker-iqs
+  # Metadata Search query engine. Runs the SQL in embedded DuckDB with read
+  # credentials vended per query by lakeFS; it keeps no standing access.
   lakefs-iqs:
-    image: ${IQS_IMAGE:-treeverse/lakefs-iqs:latest}
+    image: treeverse/lakefs-iqs:latest
+    pull_policy: always
     depends_on:
       minio-setup:
         condition: service_completed_successfully
@@ -169,8 +188,8 @@ services:
       - "8080:8080"
     environment:
       IQS_LISTEN_ADDRESS: 0.0.0.0:8080
-      IQS_LOGGING_LEVEL: ${IQS_LOGGING_LEVEL:-INFO}
-      IQS_TOKEN: e2e-shared-token
+      IQS_LOGGING_LEVEL: INFO
+      IQS_TOKEN: lakefs-samples-iqs-token
     command: ["run"]
     healthcheck:
       test: ["CMD", "curl", "-fs", "http://localhost:8080/_health"]
@@ -178,56 +197,46 @@ services:
       timeout: 5s
       retries: 20
       start_period: 5s
-    #networks:
-    #  - iqs-net
-
-  # Same image, but an empty tmpfs masks DuckDB's extension directory under the pod's
-  # home, so a query fails to boot its session.
-  lakefs-iqs-no-extensions:
-    image: ${IQS_IMAGE:-treeverse/lakefs-iqs:latest}
-    depends_on:
-      minio-setup:
-        condition: service_completed_successfully
-    ports:
-      - "8081:8080"
-    environment:
-      IQS_LISTEN_ADDRESS: 0.0.0.0:8080
-      IQS_LOGGING_LEVEL: ${IQS_LOGGING_LEVEL:-INFO}
-      IQS_TOKEN: e2e-shared-token
-    command: ["run"]
-    tmpfs:
-      - /home/iqs/.duckdb
-    healthcheck:
-      test: ["CMD", "curl", "-fs", "http://localhost:8080/_health"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-      start_period: 5s
-    #networks:
-    #  - iqs-net
 
   minio-setup:
-    image: minio/mc:RELEASE.2023-05-18T16-59-00Z
+    image: pgsty/mc:RELEASE.2026-09-13T00-00-00Z
     environment:
         - MC_HOST_lakefs=http://minioadmin:minioadmin@minio:9000
     depends_on:
-      - minio
+      minio:
+        condition: service_healthy
     volumes:
       - ../../data:/data
     entrypoint: ["/bin/sh", "-c"]
     command:
         - |
           mc mb --ignore-existing lakefs/quickstart lakefs/example lakefs/sample-data lakefs/iqs
+          # Expire Metadata Search query results after a day; nothing else deletes them.
+          case "$$(mc ilm rule ls lakefs/iqs 2>/dev/null)" in
+            *mds_query/results*) echo 'Lifecycle rule for Metadata Search results already set' ;;
+            *) mc ilm rule add --prefix lakefs-mds-results/_lakefs/mds_query/results/ --expire-days 1 lakefs/iqs ;;
+          esac
           mc cp --recursive /data/* lakefs/sample-data 1>/dev/null # don't be so noisy 🤫
 
+  # S3-compatible object store. pgsty/silo is a maintained build of MinIO; its
+  # entrypoint runs "silo server ..." for the "server" command.
   minio:
-    image: minio/minio:RELEASE.2023-05-18T00-05-36Z
+    image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
     ports:
       - "9002:9000"
       - "9003:9001"
-    entrypoint: ["minio", "server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    command: ["server", "/data", "--console-address", ":9001"]
     volumes:
       - $PWD/lakefs-enterprise-samples-data/minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
 
   postgres:
     image: postgres:14
