@@ -1,0 +1,25 @@
+# Optional: run lakeFS Mount (Everest) inside the Jupyter container, so the
+# robotics notebook can mount versions live.
+#
+#   EVEREST_LINUX_BINARY=/absolute/path/to/everest \
+#     docker compose -f docker-compose.yml -f docker-compose.mount.yml up -d --build
+#
+# EVEREST_LINUX_BINARY is a Linux build matching your Docker CPU (arm64 on Apple
+# silicon, x86_64 elsewhere), kept outside this repository. Contact lakeFS for it.
+# FUSE needs /dev/fuse and CAP_SYS_ADMIN in the container. Without this file the
+# notebook falls back to a clearly labelled SDK reader.
+services:
+  jupyter-notebook:
+    build:
+      context: ./jupyter
+      target: with-mount
+    devices:
+      - /dev/fuse
+    cap_add:
+      - SYS_ADMIN
+    security_opt:
+      - apparmor:unconfined
+    environment:
+      - EVEREST_BINARY=/opt/everest/everest
+    volumes:
+      - ${EVEREST_LINUX_BINARY:?set EVEREST_LINUX_BINARY to the absolute path of a Linux Everest binary}:/opt/everest/everest:ro
