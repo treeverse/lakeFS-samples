@@ -129,11 +129,15 @@ services:
     command:
       - |
         echo 'starting LakeFS initialization'
-        lakectl repo create lakefs://multimodal-data-local-repo s3://example/multimodal-data-local-repo --default-branch main || echo 'repo creation failed or already exists'
-        # Turn Metadata Search on for main and the experiment branches. MDS picks
-        # this up within one sync period. You can change it later in the Web UI
-        # (repository Settings, then Metadata Search).
-        lakectl metadata-search-config set lakefs://multimodal-data-local-repo --enabled --branch main --branch 'LOCAL-experiment-*' || echo 'could not turn on metadata search'
+        # Turn Metadata Search on for main and the experiment branches, only when the
+        # repository is first created, so a later `docker compose up` doesn't undo
+        # changes made in the Web UI (repository Settings, then Metadata Search).
+        # MDS picks this up within one sync period.
+        if lakectl repo create lakefs://multimodal-data-local-repo s3://example/multimodal-data-local-repo --default-branch main; then
+          lakectl metadata-search-config set lakefs://multimodal-data-local-repo --enabled --branch main --branch 'LOCAL-experiment-*' || echo 'could not turn on metadata search'
+        else
+          echo 'Repository already exists or could not be created; leaving its Metadata Search settings unchanged'
+        fi
         echo 'LakeFS repository initialization completed'
 
   # Metadata Search sync: keeps an object_metadata Iceberg table per synced branch
