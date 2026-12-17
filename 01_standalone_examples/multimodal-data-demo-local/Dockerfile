@@ -33,9 +33,8 @@ RUN mamba create --yes -p "${CONDA_DIR}/envs/${env_name}" \
 # Any additional `pip` installs can be added by using the following line
 # Using `mamba` is highly recommended though
 RUN "${CONDA_DIR}/envs/${env_name}/bin/pip" install --no-cache-dir \
-    'lakefs-enterprise-sdk==1.99.0' \
+    'lakefs-enterprise-sdk==1.115.1' \
     'duckdb==1.3.2' \
-    'pyiceberg==0.10.0' \
     'pyarrow==22.0.0' \
     'numpy==1.21.2' \
     'pandas==1.5.3' && \

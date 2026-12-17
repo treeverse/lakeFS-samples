@@ -138,3 +138,7 @@ dmypy.json
 
 # Data folder for lakeFS Enterprise samples
 lakefs-enterprise-samples-data
+
+# Written by the multimodal demo notebooks: lakectl credentials, and a local git repo + lakectl local clone
+.lakectl.yaml
+01_standalone_examples/multimodal-data-demo-local/multimodal-data-local-repo/
