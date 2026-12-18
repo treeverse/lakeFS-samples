@@ -12,6 +12,10 @@ services:
       - B2_BUCKET=${B2_BUCKET:?set B2_BUCKET in .env - your Backblaze B2 bucket name (see .env.example)}
       - B2_KEY_ID=${B2_KEY_ID:?set B2_KEY_ID in .env - a B2 Application Key ID, not the Master Application Key (see .env.example)}
       - B2_APP_KEY=${B2_APP_KEY:?set B2_APP_KEY in .env (see .env.example)}
+      # Used by the robotics notebook only. One identifier scopes all of its
+      # resources; links in the notebook point at the lakeFS UI on your host.
+      - ROBOTICS_DEMO_ID=${ROBOTICS_DEMO_ID:-robotics-b2-demo}
+      - LAKEFS_UI_URL=${LAKEFS_UI_URL:-http://127.0.0.1:8085}
     volumes:
       - $PWD:/home/jovyan/notebooks
       - $PWD/../../data:/data

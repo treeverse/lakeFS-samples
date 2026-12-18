@@ -11,7 +11,14 @@ in your B2 bucket: the objects themselves, the files lakeFS writes to describe e
 dataset's own backing storage. lakeFS does not store any customer data. The local Postgres database
 holds only metadata: repository and branch names, and commit records that point at objects in B2.
 
-* In this demo you will:
+This folder has two notebooks on the same stack. Either can run first:
+
+| Notebook | Story | Guide |
+|---|---|---|
+| **lakeFS on Backblaze B2** | the basics: version data on B2, read it back with `boto3`, publish a Dataset | this README |
+| **Robotics on Backblaze B2** | a robotics fleet on B2: an audited label correction, versioned test sets, and replaying last month's evaluation by run ID | [ROBOTICS.md](./ROBOTICS.md) |
+
+* In the first demo you will:
 1. Confirm lakeFS is really using B2 as its blockstore
 2. Version data on B2 — branch, commit, merge
 3. Read the objects straight out of B2 with `boto3`, bypassing lakeFS, to see where they actually live
