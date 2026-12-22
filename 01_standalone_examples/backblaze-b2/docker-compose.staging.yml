@@ -1,0 +1,16 @@
+# Optional: give the robotics demo a high-performance staging directory, such
+# as an Everpure FlashBlade NFS export that is already mounted on the host.
+#
+#   ROBOTICS_STAGING_HOST_DIR=/mnt/flashblade/robotics \
+#   ROBOTICS_STAGING_LABEL="FlashBlade NFS export" \
+#     docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+#
+# The demo writes only inside its own new sub-directory there and removes only
+# the files it created.
+services:
+  jupyter-notebook:
+    environment:
+      - ROBOTICS_STAGING_DIR=/staging
+      - ROBOTICS_STAGING_LABEL=${ROBOTICS_STAGING_LABEL:-operator-supplied staging directory}
+    volumes:
+      - ${ROBOTICS_STAGING_HOST_DIR:?set ROBOTICS_STAGING_HOST_DIR to an existing, mounted directory}:/staging
